@@ -1,0 +1,16 @@
+ISH VAQTI - telefonga o'rnatish (GitHub Pages, bepul)
+
+1) github.com ga kiring (yoki ro'yxatdan o'ting).
+2) Yuqoridagi + > "New repository". Nomi: ishvaqti. "Public" ni tanlang. "Create repository".
+3) "uploading an existing file" havolasini bosing va zipni oching, ichidagi 7 ta faylni tashlang:
+   index.html, manifest.json, sw.js, icon-192.png, icon-512.png,
+   icon-maskable-512.png, apple-touch-icon.png
+   Keyin "Commit changes".
+4) Settings > Pages > "Deploy from a branch" > Branch: main, / (root) > Save.
+5) 1-2 daqiqadan keyin manzil chiqadi: https://SIZNING-NOMINGIZ.github.io/ishvaqti/
+6) Shu manzilni telefondagi Chrome'da oching. Menyu (uch nuqta) > "Ilovani o'rnatish"
+   (yoki "Bosh ekranga qo'shish"). Ikonka telefon ekranida paydo bo'ladi.
+
+MUHIM: eski fayldagi ma'lumotlar yangi manzilga o'tmaydi.
+Eski faylda: Sozlamalar > "Hamma ma'lumotni saqlash (JSON)".
+Yangi ilovada: Sozlamalar > "JSON dan tiklash".
