@@ -438,8 +438,9 @@ function normOf(sc){
   if(sc.b2r!=='late') n-=bv(sc,2);
   return Math.max(0,n);
 }
-function brkOk(rule,within,bmax,en){
+function brkOk(rule,within,bmax,en,thr){
   if(within<=0) return false;
+  if(rule==='after') return thr!=null&&bmax>thr;
   if(rule==='present') return true;
   if(rule==='stay') return bmax>=en;
   if(rule==='late') return bmax>en;
@@ -474,7 +475,8 @@ function calcRec(S,hset,date,rec){
   var R=S.rules;
   if(!sc){
     var t=0; P.forEach(function(q){t+=q.b-q.a;});
-    t-=Math.min(t,R.offBreak||0);
+    var lastB=0; P.forEach(function(q){ if(q.b>lastB) lastB=q.b; });
+    if(!R.offAfter||lastB>tm(R.offAfter)) t-=Math.min(t,R.offBreak||0);
     return {work:0,ot:t,otOff:t,off:true,kind:isHol?'hol':'off'};
   }
   var st=tm(sc.start),en=tm(sc.end); if(en<=st) en+=1440;
@@ -493,10 +495,24 @@ function calcRec(S,hset,date,rec){
   });
   if(early<R.minOT) early=0;
   if(late<R.minOT){ late=0; offMin=0; }
+  /* kechki ovqat (qo'shimcha ish paytida): oyna to'liq ishlansa ayriladi, qisman bo'lsa — yo'q */
+  if(R.otDin&&R.otDinFrom&&R.otDinTo&&late>0){
+    var wa=tm(R.otDinFrom), wb=tm(R.otDinTo);
+    if(wb<=wa) wb+=1440;
+    wa=Math.max(wa,en);
+    var wl=wb-wa, dd=0;
+    if(wl>0){
+      for(var kk=0;kk<4;kk++){
+        var got=0; P.forEach(function(q){ got+=ovl(q.a,q.b,wa+1440*kk,wb+1440*kk); });
+        if(got>=wl) dd+=wl;
+      }
+    }
+    late=Math.max(0,late-dd);
+  }
   offMin=Math.min(offMin,late);
   var ded=0;
-  if(bv(sc,1)>0&&brkOk(sc.b1r,within,bmax,en)) ded+=bv(sc,1);
-  if(bv(sc,2)>0&&brkOk(sc.b2r,within,bmax,en)) ded+=bv(sc,2);
+  if(bv(sc,1)>0&&brkOk(sc.b1r,within,bmax,en,sc.b1t?tm(sc.b1t):null)) ded+=bv(sc,1);
+  if(bv(sc,2)>0&&brkOk(sc.b2r,within,bmax,en,sc.b2t?tm(sc.b2t):null)) ded+=bv(sc,2);
   return {work:Math.max(0,within-ded),ot:early+late,otOff:offMin,off:false,kind:'work'};
 }
 function monthNorm(S,hset,ym,days){
@@ -570,12 +586,12 @@ var I={
 
 /* ============ data ============ */
 function defaults(){
-  return {v:2,setupDone:false,theme:'auto',
+  return {v:2,mig8:true,setupDone:false,theme:'auto',
     settings:{
       weekday:{start:'09:00',end:'18:00',b1on:true,b1:60,b1r:'present',b2on:true,b2:60,b2r:'stay'},
-      sat:{enabled:true,start:'09:00',end:'14:00',b1on:false,b1:60,b1r:'present',b2on:false,b2:60,b2r:'stay'},
+      sat:{enabled:true,start:'08:00',end:'14:00',b1on:true,b1:60,b1r:'after',b1t:'12:00',b2on:false,b2:60,b2r:'stay'},
       sun:{enabled:false,start:'09:00',end:'14:00',b1on:false,b1:60,b1r:'present',b2on:false,b2:60,b2r:'stay'},
-      rules:{earlyOT:true,lateOT:true,minOT:0,otMult:1,offMult:1,offBreak:0},
+      rules:{earlyOT:true,lateOT:true,minOT:0,otMult:1,offMult:1,offBreak:60,offAfter:'12:00',otDin:true,otDinFrom:'19:00',otDinTo:'20:00'},
       pay:{salary:0,normMode:'auto',fixedNorm:176,taxRate:0,rateMode:'norm',hourly:0}
     },
     holidays:[],months:{},lastBackup:0,snooze:0,
@@ -589,7 +605,17 @@ function loadDB(){
   var d=defaults();
   try{
     var raw=localStorage.getItem(DB_KEY);
-    if(raw){ d=merge(d,JSON.parse(raw)); }
+    if(raw){
+      var saved=JSON.parse(raw); d=merge(d,saved);
+      if(!saved.mig8){
+        /* 12:00 dan keyin ketsa 1 soat ayrilishi: o'tgan oylar eski sozlama bilan qoladi */
+        var nowYM=ymOf(ymd(new Date())), old=JSON.parse(JSON.stringify(saved.settings||d.settings));
+        Object.keys(d.months).forEach(function(k){ var m=d.months[k]; if(k<nowYM&&!m.cfg&&Object.keys(m.days||{}).length) m.cfg=JSON.parse(JSON.stringify(merge(defaults().settings,old))); });
+        var st=d.settings;
+        st.sat.start='08:00'; st.sat.end='14:00'; st.sat.b1on=true; st.sat.b1=60; st.sat.b1r='after'; st.sat.b1t='12:00';
+        st.rules.offBreak=60; st.rules.offAfter='12:00'; d.mig8=true;
+      }
+    }
     else{
       var oldR=localStorage.getItem(OLD_REC), oldH=localStorage.getItem(OLD_HOL);
       if(oldR||oldH){
@@ -786,11 +812,11 @@ function fTime(path,label){return '<div class="fld"><span>'+label+'</span>'+tpHT
 function fNum(path,label,step,min){return '<label class="fld"><span>'+label+'</span><input type="number" inputmode="decimal" data-s="'+path+'" value="'+gp(path)+'" min="'+(min==null?0:min)+'" step="'+(step||1)+'"></label>';}
 function fSel(path,label,opts){return '<label class="fld"><span>'+label+'</span><select data-s="'+path+'">'+opts.map(function(o){return '<option value="'+o[0]+'"'+(gp(path)===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>';}
 function fSw(path,label,hint,rerender){return '<div class="swrow"><div class="tx">'+label+(hint?'<small>'+hint+'</small>':'')+'</div><label class="sw"><input type="checkbox" data-s="'+path+'"'+(rerender?' data-re="1"':'')+(gp(path)?' checked':'')+'><i></i></label></div>';}
-var RULES=[['present',"Ish vaqti ichida bo'lsa"],['stay',"Ish tugaguncha qolsa"],['late',"Ish tugagach ham ishlasa"]];
+var RULES=[['present',"Ish vaqti ichida bo'lsa"],['stay',"Ish tugaguncha qolsa"],['late',"Ish tugagach ham ishlasa"],['after',"Belgilangan vaqtdan keyin ketsa"]];
 
 function brkBlock(key,n,label){
   var on=db.settings[key]['b'+n+'on']!==false;
-  return '<div class="brk">'+fSw(key+'.b'+n+'on',label,'',true)+(on?'<div class="g1">'+fNum(key+'.b'+n,'Necha daqiqa ayriladi',5)+fSel(key+'.b'+n+'r','Qachon ayriladi',RULES)+'</div>':'')+'</div>';
+  return '<div class="brk">'+fSw(key+'.b'+n+'on',label,'',true)+(on?'<div class="g1">'+fNum(key+'.b'+n,'Necha daqiqa ayriladi',5)+fSel(key+'.b'+n+'r','Qachon ayriladi',RULES)+(db.settings[key]['b'+n+'r']==='after'?fTime(key+'.b'+n+'t','Shu vaqtdan keyin ketsa'):'')+'</div>':'')+'</div>';
 }
 function schedSection(key,title,canOff,intro){
   var sc=db.settings[key], on=key==='weekday'||sc.enabled;
@@ -810,8 +836,11 @@ function sectionHTML(k){
   if(k==='rules') return '<div class="card"><h3>Qo\'shimcha vaqt qoidalari</h3>'+
     fSw('rules.earlyOT','Erta kelsa — qo\'shimcha','Ish boshlanishidan oldingi vaqt')+
     fSw('rules.lateOT','Kech ketsa — qo\'shimcha','Ish tugashidan keyingi vaqt')+
+    fSw('rules.otDin','Kechki ovqat (qo\'shimcha ishda)','Shu soatlar oralig\'ini to\'liq ishlasa, qo\'shimchadan shu vaqt ayriladi','1')+
+    (gp('rules.otDin')?'<div class="g2">'+fTime('rules.otDinFrom','Ovqat boshlanishi')+fTime('rules.otDinTo','Ovqat tugashi')+'</div><div class="hint" style="margin:-2px 0 10px">Masalan 19:00–20:00: 20:00 va undan keyin ketsa 1:00 ayriladi. 19:30 da ketsa ayrilmaydi.</div>':'')+
     '<div class="g2">'+fNum('rules.minOT','Eng kam qo\'shimcha (daqiqa)',5)+fNum('rules.offMult','Dam olish / bayram koeffitsiyenti',0.1,0)+'</div>'+
     '<div class="g2">'+fNum('rules.otMult','Oddiy qo\'shimcha koeffitsiyenti',0.1,0)+fNum('rules.offBreak','Dam olish kunida tanaffus (daq.)',5)+'</div>'+
+    '<div class="g1">'+fTime('rules.offAfter','Shu vaqtdan keyin ketsa ayriladi (yakshanba, bayram)')+'</div>'+
     '<div class="hint">Koeffitsiyent 1 bo\'lsa — qo\'shimcha soat ham oddiy soat stavkasi bo\'yicha to\'lanadi. 1.5 yoki 2 qilsangiz, shuncha baravar. "Eng kam qo\'shimcha" — undan kam vaqt hisobga olinmaydi (masalan 15 daqiqa).</div></div>';
   if(k==='pay'){
     var hourly=gp('pay.rateMode')==='hourly';
@@ -848,7 +877,7 @@ function bindSettings(root){
       freezePast();
       sp(el.getAttribute('data-s'),v);
       save(); updateSummaries(root);
-      if(el.hasAttribute('data-re')||el.getAttribute('data-s')==='pay.normMode'||el.getAttribute('data-s')==='pay.rateMode'){ rerenderCurrentSettings(); }
+      if(el.hasAttribute('data-re')||el.getAttribute('data-s')==='pay.normMode'||el.getAttribute('data-s')==='pay.rateMode'||/\.b[12]r$/.test(el.getAttribute('data-s'))){ rerenderCurrentSettings(); }
       renderAll(true,true);
     });
   });
@@ -1113,28 +1142,28 @@ function printReport(){
 var EX=[
  {t:"To'liq ish kuni",d:'2026-07-22',st:'work',i:'09:00',o:'18:00',w:'7:00',q:'0:00',
   s:["Ish oynasi 09:00–18:00 = 9:00 soat.","Abet 1:00 ayriladi (ish vaqti ichida bo'lgani uchun).","Kechki ovqat 1:00 ayriladi (18:00 gacha qolgani uchun).","9:00 − 1:00 − 1:00 = 7:00 ish vaqti. Erta kelmagan, kech ketmagan — qo'shimcha 0:00."]},
- {t:"Erta kelib, kech ketdi",d:'2026-07-22',st:'work',i:'07:40',o:'20:05',w:'7:00',q:'3:25',
-  s:["Erta kelgan: 09:00 − 07:40 = 1:20 (qo'shimcha).","Kech qolgan: 20:05 − 18:00 = 2:05 (qo'shimcha).","Qo'shimcha: 1:20 + 2:05 = 3:25.","Ish oynasida to'liq bo'lgani uchun 9:00 − 2:00 tanaffus = 7:00 ish vaqti."]},
- {t:"Kech kelib, kech ketdi",d:'2026-07-22',st:'work',i:'09:25',o:'23:11',w:'6:35',q:'5:11',
-  s:["Ish oynasida bo'lgan vaqt: 18:00 − 09:25 = 8:35.","Tanaffus 2:00 ayriladi: 8:35 − 2:00 = 6:35 ish vaqti.","Kech qolgan: 23:11 − 18:00 = 5:11 qo'shimcha.","Kech kelgani uchun ish vaqti 7:00 ga yetmadi — qo'shimcha undan to'ldirilmaydi."]},
+ {t:"Erta kelib, kech ketdi",d:'2026-07-22',st:'work',i:'07:40',o:'20:05',w:'7:00',q:'2:25',
+  s:["Erta kelgan: 09:00 − 07:40 = 1:20 (qo'shimcha).","Kech qolgan: 20:05 − 18:00 = 2:05 (qo'shimcha).","Qo'shimcha: 1:20 + 2:05 = 3:25.","20:00 gacha qolgani uchun kechki ovqat (19:00–20:00) 1:00 ayriladi: 3:25 − 1:00 = 2:25.","Ish oynasida to'liq bo'lgani uchun 9:00 − 2:00 tanaffus = 7:00 ish vaqti."]},
+ {t:"Kech kelib, kech ketdi",d:'2026-07-22',st:'work',i:'09:25',o:'23:11',w:'6:35',q:'4:11',
+  s:["Ish oynasida bo'lgan vaqt: 18:00 − 09:25 = 8:35.","Tanaffus 2:00 ayriladi: 8:35 − 2:00 = 6:35 ish vaqti.","Kech qolgan: 23:11 − 18:00 = 5:11. Kechki ovqat (19:00–20:00) 1:00 ayriladi: 5:11 − 1:00 = 4:11 qo'shimcha.","Kech kelgani uchun ish vaqti 7:00 ga yetmadi — qo'shimcha undan to'ldirilmaydi."]},
  {t:"Erta ketdi",d:'2026-07-22',st:'work',i:'08:00',o:'16:20',w:'6:20',q:'1:00',
   s:["Erta kelgan: 09:00 − 08:00 = 1:00 qo'shimcha.","Ish oynasida: 16:20 − 09:00 = 7:20.","Abet 1:00 ayriladi. 18:00 gacha qolmagani uchun kechki ovqat ayrilmaydi.","7:20 − 1:00 = 6:20 ish vaqti."]},
- {t:"Yarim tundan o'tdi",d:'2026-07-22',st:'work',i:'07:35',o:'02:00',nd:1,w:'7:00',q:'9:25',
-  s:["Ketgan kun: ertasi kuni (02:00).","Erta kelgan: 09:00 − 07:35 = 1:25.","Kech qolgan: 18:00 dan ertasi kuni 02:00 gacha = 8:00.","Qo'shimcha: 1:25 + 8:00 = 9:25. Ish vaqti: 9:00 − 2:00 = 7:00."]},
- {t:"Ertasi kuni ertalabgacha ishladi",d:'2026-07-21',st:'work',i:'09:00',o:'08:00',nd:1,w:'7:00',q:'14:00',
-  s:["09:00 da kelib, ertasi kuni 08:00 da ketdi (jami 23:00 soat).","Kech qolgan: 18:00 dan ertasi kuni 08:00 gacha = 14:00 qo'shimcha.","Ish vaqti: 9:00 − 2:00 = 7:00.","Agar 07:00 da kelib ertasi kuni 09:00 da ketsa: erta 2:00 + kech 15:00 = 17:00 qo'shimcha."]},
- {t:"Shanba kuni ishladi",d:'2026-07-25',st:'work',i:'08:00',o:'15:30',w:'5:00',q:'2:30',
-  s:["Shanba ish oynasi 09:00–14:00 = 5:00, tanaffussiz.","Erta kelgan: 09:00 − 08:00 = 1:00.","Kech qolgan: 15:30 − 14:00 = 1:30.","Qo'shimcha: 1:00 + 1:30 = 2:30. Ish vaqti: 5:00."]},
- {t:"Yakshanba kuni ishladi",d:'2026-07-26',st:'work',i:'10:00',o:'15:00',w:'0:00',q:'5:00',
-  s:["Yakshanba — ish kuni emas, ish vaqti belgilanmagan.","Ishlagan hamma vaqt qo'shimcha: 15:00 − 10:00 = 5:00.","Ish vaqti 0:00."]},
- {t:"Bayram kuni ishladi",d:'2026-07-22',st:'holiday',i:'09:00',o:'18:00',w:'0:00',q:'9:00',
-  s:["Bayram kuni ish kuni hisoblanmaydi (oylik me'yor shu kunga kamayadi).","Ishlagan hamma vaqt qo'shimcha: 18:00 − 09:00 = 9:00.","Tanaffus ayrilmaydi (Sozlamalarda \"dam olish kunida tanaffus\" kiritsangiz, u ayriladi)."]},
+ {t:"Yarim tundan o'tdi",d:'2026-07-22',st:'work',i:'07:35',o:'02:00',nd:1,w:'7:00',q:'8:25',
+  s:["Ketgan kun: ertasi kuni (02:00).","Erta kelgan: 09:00 − 07:35 = 1:25.","Kech qolgan: 18:00 dan ertasi kuni 02:00 gacha = 8:00.","1:25 + 8:00 = 9:25. Kechki ovqat 1:00 ayriladi: qo'shimcha 8:25. Ish vaqti: 9:00 − 2:00 = 7:00."]},
+ {t:"Ertasi kuni ertalabgacha ishladi",d:'2026-07-21',st:'work',i:'09:00',o:'08:00',nd:1,w:'7:00',q:'13:00',
+  s:["09:00 da kelib, ertasi kuni 08:00 da ketdi (jami 23:00 soat).","Kech qolgan: 18:00 dan ertasi kuni 08:00 gacha = 14:00. Kechki ovqat 1:00 ayriladi: 13:00 qo'shimcha.","Ish vaqti: 9:00 − 2:00 = 7:00.","Agar 07:00 da kelib ertasi kuni 09:00 da ketsa: erta 2:00 + kech 15:00 − ovqat 1:00 = 16:00 qo'shimcha."]},
+ {t:"Shanba kuni ishladi",d:'2026-07-25',st:'work',i:'08:00',o:'15:30',w:'5:00',q:'1:30',
+  s:["Shanba ish oynasi 08:00–14:00 = 6:00.","12:00 dan keyin ketgani uchun 1:00 ayriladi: 6:00 − 1:00 = 5:00 ish vaqti.","Erta kelgan vaqt yo'q (08:00 da keldi).","Kech qolgan: 15:30 − 14:00 = 1:30 qo'shimcha."]},
+ {t:"Yakshanba kuni ishladi",d:'2026-07-26',st:'work',i:'10:00',o:'15:00',w:'0:00',q:'4:00',
+  s:["Yakshanba — ish kuni emas, ish vaqti belgilanmagan.","Ishlagan hamma vaqt qo'shimcha: 15:00 − 10:00 = 5:00.","12:00 dan keyin ketgani uchun 1:00 ayriladi: 5:00 − 1:00 = 4:00.","Ish vaqti 0:00."]},
+ {t:"Bayram kuni ishladi",d:'2026-07-22',st:'holiday',i:'09:00',o:'18:00',w:'0:00',q:'8:00',
+  s:["Bayram kuni ish kuni hisoblanmaydi (oylik me'yor shu kunga kamayadi).","Ishlagan hamma vaqt qo'shimcha: 18:00 − 09:00 = 9:00.","12:00 dan keyin ketgani uchun 1:00 ayriladi: 9:00 − 1:00 = 8:00 (Sozlamalarda o'zgartirsa bo'ladi)."]},
  {t:"Ishga kelmadi",d:'2026-07-22',st:'absent',w:'0:00',q:'0:00',
   s:["Kelmagan kun: ish vaqti ham, qo'shimcha ham 0:00.","Oylik me'yor kamaymaydi, shuning uchun bu kunning soati oylikdan hisoblanmaydi."]}
 ];
 function renderHelp(){
   var EXS=defaults().settings, none=new Set(), h='';
-  h+='<div class="card"><h3>Qanday hisoblanadi?</h3><div style="font-size:14px;line-height:1.65">Quyidagi 10 misol <b>namuna sozlama</b> bo\'yicha hisoblangan: dush–juma 09:00–18:00; abet 1:00 (ish vaqti ichida bo\'lsa ayriladi); kechki ovqat 1:00 (18:00 gacha yoki undan keyin qolsa ayriladi); shanba 09:00–14:00, tanaffussiz; yakshanba — dam olish kuni. Koeffitsiyentlar 1. Har misol tagida <b>sizning hozirgi sozlamangiz</b> bilan natija ham ko\'rsatilgan.</div></div>';
+  h+='<div class="card"><h3>Qanday hisoblanadi?</h3><div style="font-size:14px;line-height:1.65">Quyidagi 10 misol <b>namuna sozlama</b> bo\'yicha hisoblangan: dush–juma 09:00–18:00; abet 1:00 (ish vaqti ichida bo\'lsa ayriladi); kechki ovqat 1:00 (18:00 gacha yoki undan keyin qolsa ayriladi); qo\'shimcha ishda kechki ovqat 19:00–20:00: shu oraliqni to\'liq ishlasa (20:00 dan keyin ketsa) qo\'shimchadan 1:00 ayriladi, 19:30 da ketsa ayrilmaydi; shanba 08:00–14:00, 12:00 dan keyin ketsa 1:00 ayriladi (5:00 sof); yakshanba va bayram — hammasi qo\'shimcha, 12:00 dan keyin ketsa 1:00 ayriladi. Koeffitsiyentlar 1. Har misol tagida <b>sizning hozirgi sozlamangiz</b> bilan natija ham ko\'rsatilgan.</div></div>';
   EX.forEach(function(x,i){
     var rec={st:x.st,in:x.i||'',out:x.o||'',note:''}; if(x.nd) rec.nd=x.nd;
     var c=calcRec(EXS,none,x.d,rec), m=calcRec(db.settings,hset,x.d,rec);
@@ -1603,7 +1632,7 @@ document.addEventListener('input',function(e){
 });
 
 /* ============ init ============ */
-db=loadDB(); rebuildHol(); cur=ymOf(ymd(new Date()));
+db=loadDB(); try{ if(db.mig8&&!JSON.parse(localStorage.getItem(DB_KEY)||'{}').mig8) save(); }catch(e){} rebuildHol(); cur=ymOf(ymd(new Date()));
 fillSlots(); applyTheme(); renderNav(); renderAll(true);
 try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
 try{ if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js'); }catch(e){}
